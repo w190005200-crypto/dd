@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sword Master - Earthquake Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #050505; font-family: 'Segoe UI', Arial, sans-serif; cursor: crosshair; }
+        canvas { display: block; background: #1a2e1a; }
+        
+        /* Game UI */
+        #ui { position: absolute; top: 20px; left: 20px; color: white; pointer-events: none; z-index: 10; text-shadow: 2px 2px 4px #000; }
+        .stat-label { font-size: 28px; font-weight: 900; color: #f1c40f; margin-bottom: 5px; }
+        
+        /* Skill Bar */
+        #skill-container { width: 220px; height: 12px; background: rgba(0,0,0,0.6); border: 2px solid #444; border-radius: 6px; overflow: hidden; margin-top: 5px; }
+        #skill-fill { width: 100%; height: 100%; background: linear-gradient(to right, #00d4ff, #0088a3); transition: width 0.1s; }
+
+        /* Overlay & Menu */
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; z-index: 100; }
+        .box { background: #111; padding: 40px; border-radius: 30px; border: 3px solid #f1c40f; text-align: center; min-width: 500px; box-shadow: 0 0 40px rgba(241, 196, 15, 0.15); }
+        
+        .skin-list { display: flex; gap: 15px; justify-content: center; margin: 25px 0; }
+        .skin-card { background: #222; border: 2px solid #333; padding: 15px; border-radius: 15px; cursor: pointer; width: 95px; transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        .skin-card:hover { transform: translateY(-8px); border-color: #666; }
+        .skin-card.selected { border-color: #f1c40f; box-shadow: 0 0 20px #f1c40f; background: #2c2400; }
+        .skin-card.locked { opacity: 0.4; filter: grayscale(1); }
+        
+        .price-tag { font-size: 11px; color: #f1c40f; display: block; margin-top: 8px; font-weight: bold; letter-spacing: 1px; }
+        .start-btn { padding: 18px 60px; cursor: pointer; font-weight: bold; border-radius: 12px; border: none; background: linear-gradient(135deg, #f1c40f, #d4ac0d); font-size: 22px; color: #000; transition: 0.2s; text-transform: uppercase; }
+        .start-btn:hover { transform: scale(1.05); filter: brightness(1.2); }
+    </style>
+</head>
+<body>
+
+    <div id="lobby" class="overlay">
+        <div class="box">
+            <h1 style="color: #f1c40f; margin: 0; font-size: 48px; letter-spacing: 3px;">SWORD MASTER</h1>
+            <div style="font-size: 20px; margin-top: 10px; color: #bdc3c7;">WALLET: <span id="total-pts" style="color:#f1c40f;">0</span> PTS</div>
+            
+            <div class="skin-list" id="shop-container"></div>
+
+            <button class="start-btn" onclick="startGame()">Battle Start</button>
+            <div style="margin-top: 25px; color: #7f8c8d; font-size: 14px; line-height: 1.6;">
+                Move: <b>WASD</b> or <b>Arrows</b><br>
+                Press <b>E</b>: Earthquake Skill (7s Cooldown)<br>
+                <b>Click</b>: Sword Slash
+            </div>
+        </div>
+    </div>
+
+    <div id="ui" style="display:none;">
+        <div class="stat-label">SCORE: <span id="current-score">0</span></div>
+        <div style="font-size: 12px; font-weight: bold; letter-spacing: 1px;">EARTHQUAKE (E)</div>
+        <div id="skill-container"><div id="skill-fill"></div></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    // Save System
+    let gameData = JSON.parse(localStorage.getItem('swordMaster_v4')) || { pts: 0, unlocked: ["rusty"] };
+    const skins = [
+        { id: "rusty", name: "RUSTY", src: "rusty.png", price: 0, glow: "#7f8c8d" },
+        { id: "fire", name: "FIRE", src: "sword1.png", price: 50, glow: "#e67e22" },
+        { id: "storm", name: "STORM", src: "sword2.png", price: 100, glow: "#3498db" },
+        { id: "cyber", name: "CYBER", src: "Cyberg.png", price: 200, glow: "#9b59b6" }
+    ];
+
+    let currentSkin = skins[0];
+    let score = 0, isGameOver = true, skillCD = 0, shakeAmount = 0;
+    let enemies = [], grass = [];
+    const keys = {};
+
+    // Load Images
+    skins.forEach(s => { s.img = new Image(); s.img.src = s.src; });
+
+    function updateShop() {
+        const shop = document.getElementById('shop-container');
+        shop.innerHTML = '';
+        document.getElementById('total-pts').innerText = gameData.pts;
+
+        skins.forEach(s => {
+            const isOwned = gameData.unlocked.includes(s.id);
+            const card = document.createElement('div');
+            card.className = `skin-card ${!isOwned ? 'locked' : ''} ${currentSkin.id === s.id ? 'selected' : ''}`;
+            card.innerHTML = `
+                <div style="font-size:12px; font-weight:bold; color: white;">${s.name}</div>
+                <span class="price-tag">${isOwned ? 'OWNED' : s.price + ' PTS'}</span>
+            `;
+
+            card.onclick = () => {
+                if (isOwned) {
+                    currentSkin = s;
+                } else if (gameData.pts >= s.price) {
+                    gameData.pts -= s.price;
+                    gameData.unlocked.push(s.id);
+                    currentSkin = s;
+                    localStorage.setItem('swordMaster_v4', JSON.stringify(gameData));
+                }
+                updateShop();
+            };
+            shop.appendChild(card);
+        });
+    }
+
+    // Beautiful Grass Environment
+    function initMap() {
+        grass = [];
+        for (let i = 0; i < 40; i++) {
+            grass.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                w: 2 + Math.random() * 4,
+                h: 10 + Math.random() * 15,
+                opacity: 0.1 + Math.random() * 0.3
+            });
+        }
+    }
+
+    const player = { x: 0, y: 0, r: 22, speed: 6, angle: 0, isAttacking: false };
+
+    function startGame() {
+        document.getElementById('lobby').style.display = 'none';
+        document.getElementById('ui').style.display = 'block';
+        score = 0; enemies = []; isGameOver = false; skillCD = 0;
+        player.x = canvas.width/2; player.y = canvas.height/2;
+        initMap();
+        spawnEnemy();
+    }
+
+    // Input Logic
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    window.addEventListener('mousemove', e => player.angle = Math.atan2(e.clientY - player.y, e.clientX - player.x));
+    
+    window.addEventListener('mousedown', () => {
+        if(isGameOver || player.isAttacking) return;
+        player.isAttacking = true;
+        enemies.forEach((en, i) => {
+            if(Math.hypot(en.x - player.x, en.y - player.y) < 140) {
+                score += en.pts;
+                enemies.splice(i, 1);
+                shakeAmount = 8;
+            }
+        });
+        setTimeout(() => player.isAttacking = false, 150);
+    });
+
+    function spawnEnemy() {
+        if(isGameOver) return;
+        let r = Math.random();
+        let en = { x: Math.random()*canvas.width, y: Math.random()*canvas.height, r: 18, pts: 2, type: 'norm', color: "#e74c3c" };
+        
+        if(r < 0.1) { en.type = 'dash'; en.pts = 10; en.color = "#f39c12"; en.timer = 0; }
+        else if(r < 0.2) { en.type = 'armored'; en.pts = 15; en.r = 30; en.color = "#34495e"; }
+        else if(r < 0.35) { en.type = 'sword'; en.pts = 5; en.color = "#c0392b"; }
+
+        // Spawn away from player
+        if(Math.hypot(en.x - player.x, en.y - player.y) < 300) { en.x = (en.x + 400) % canvas.width; en.y = (en.y + 400) % canvas.height; }
+        
+        enemies.push(en);
+        setTimeout(spawnEnemy, Math.max(300, 1500 - score * 5));
+    }
+
+    function update() {
+        if(isGameOver) return;
+
+        // Skill Earthquake (E) - 7s Cooldown
+        if(keys['KeyE'] && skillCD <= 0) {
+            shakeAmount = 40;
+            skillCD = 420; // 60fps * 7s
+            enemies.forEach(en => {
+                if(Math.hypot(en.x - player.x, en.y - player.y) < 400) score += en.pts;
+            });
+            enemies = enemies.filter(en => Math.hypot(en.x - player.x, en.y - player.y) > 400);
+        }
+        if(skillCD > 0) {
+            skillCD--;
+            document.getElementById('skill-fill').style.width = ((420-skillCD)/420)*100 + "%";
+        }
+
+        // Smooth Movement
+        if (keys['KeyW'] || keys['ArrowUp']) player.y -= player.speed;
+        if (keys['KeyS'] || keys['ArrowDown']) player.y += player.speed;
+        if (keys['KeyA'] || keys['ArrowLeft']) player.x -= player.speed;
+        if (keys['KeyD'] || keys['ArrowRight']) player.x += player.speed;
+
+        // Enemy AI
+        enemies.forEach(en => {
+            let angle = Math.atan2(player.y - en.y, player.x - en.x);
+            let spd = en.type === 'dash' ? 3.5 : (en.type === 'armored' ? 1.5 : 2.5);
+            
+            if(en.type === 'dash') {
+                en.timer++;
+                if(en.timer > 70) { spd = 18; if(en.timer > 85) en.timer = 0; }
+            }
+
+            en.x += Math.cos(angle) * spd;
+            en.y += Math.sin(angle) * spd;
+
+            // Collision
+            if(Math.hypot(player.x - en.x, player.y - en.y) < player.r + en.r) {
+                isGameOver = true;
+                gameData.pts += score;
+                localStorage.setItem('swordMaster_v4', JSON.stringify(gameData));
+                alert("DEFEAT! YOUR SCORE: " + score);
+                location.reload();
+            }
+        });
+
+        document.getElementById('current-score').innerText = score;
+    }
+
+    function draw() {
+        ctx.fillStyle = "#1a2e1a"; ctx.fillRect(0,0,canvas.width,canvas.height);
+        
+        ctx.save();
+        if(shakeAmount > 0) {
+            ctx.translate(Math.random()*shakeAmount - shakeAmount/2, Math.random()*shakeAmount - shakeAmount/2);
+            shakeAmount *= 0.9;
+        }
+
+        // Draw Grass
+        grass.forEach(g => {
+            ctx.fillStyle = `rgba(46, 204, 113, ${g.opacity})`;
+            ctx.fillRect(g.x, g.y, g.w, g.h);
+        });
+
+        // Draw Enemies
+        enemies.forEach(en => {
+            // Body
+            ctx.fillStyle = en.color;
+            ctx.beginPath(); ctx.arc(en.x, en.y, en.r, 0, Math.PI*2); ctx.fill();
+            
+            // Animated Eyes
+            let lookX = Math.cos(Math.atan2(player.y - en.y, player.x - en.x)) * 3;
+            let lookY = Math.sin(Math.atan2(player.y - en.y, player.x - en.x)) * 3;
+            
+            ctx.fillStyle = "white";
+            ctx.beginPath(); ctx.arc(en.x-8+lookX, en.y-4+lookY, 5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(en.x+8+lookX, en.y-4+lookY, 5, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.beginPath(); ctx.arc(en.x-8+lookX*1.5, en.y-4+lookY*1.5, 2.5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(en.x+8+lookX*1.5, en.y-4+lookY*1.5, 2.5, 0, Math.PI*2); ctx.fill();
+
+            // Broken Sword for Enemies
+            if(en.type !== 'norm') {
+                ctx.strokeStyle = "#555"; ctx.lineWidth = 5;
+                ctx.beginPath(); ctx.moveTo(en.x, en.y); ctx.lineTo(en.x+25, en.y+25); ctx.stroke();
+            }
+        });
+
+        // Draw Player & Sword
+        if(!isGameOver) {
+            ctx.fillStyle = "#3498db";
+            ctx.beginPath(); ctx.arc(player.x, player.y, player.r, 0, Math.PI*2); ctx.fill();
+            
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.rotate(player.angle + (player.isAttacking ? 1.2 : 0));
+            
+            if(currentSkin.img.complete) {
+                ctx.imageSmoothingEnabled = false;
+                ctx.shadowBlur = 25; ctx.shadowColor = currentSkin.glow;
+                ctx.drawImage(currentSkin.img, 15, -25, 120, 50);
+            }
+            ctx.restore();
+        }
+
+        ctx.restore();
+        update();
+        requestAnimationFrame(draw);
+    }
+
+    updateShop();
+    draw();
+</script>
+</body>
+</html>
